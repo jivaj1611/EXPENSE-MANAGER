@@ -1,0 +1,189 @@
+import tkinter as tk
+from tkinter import ttk
+import pandas as pd
+import numpy as np
+
+from sklearn.ensemble import RandomForestClassifier, IsolationForest
+from sklearn.preprocessing import StandardScaler
+
+# ---------------- INITIAL DATA ---------------- #
+
+data = {
+    'daily_spend': [200,500,300,800,1200,150,400,900,1000,250],
+    'income': [10000,12000,11000,15000,20000,9000,13000,17000,18000,10000],
+    'savings': [3000,2000,2500,1000,500,3500,2200,800,700,3000],
+    'food': [1,1,1,0,0,1,1,0,0,1],
+    'entertainment': [0,0,0,1,1,0,0,1,1,0],
+    'overspend': [0,0,0,1,1,0,0,1,1,0]
+}
+
+df = pd.DataFrame(data)
+
+# Feature Engineering
+df['spend_ratio'] = df['daily_spend'] / df['income']
+df['savings_ratio'] = df['savings'] / df['income']
+
+X = df.drop('overspend', axis=1)
+y = df['overspend']
+
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+
+# Models
+model = RandomForestClassifier(n_estimators=100)
+model.fit(X_scaled, y)
+
+anomaly_model = IsolationForest(contamination=0.15)
+anomaly_model.fit(X_scaled)
+
+# Store user data
+user_data = []
+
+# ---------------- FUNCTIONS ---------------- #
+
+def get_advice(prob, category):
+    if prob > 0.75:
+        return "High risk. Cut unnecessary expenses immediately."
+    elif prob > 0.5:
+        return "Moderate risk. Track spending closely."
+    elif category == "entertainment":
+        return "Entertainment spending is fine but keep balance."
+    else:
+        return "Spending looks healthy."
+
+def retrain_model():
+    global model
+    if len(user_data) > 20:
+        df_new = pd.DataFrame(user_data, columns=X.columns.tolist() + ['overspend'])
+        
+        X_new = df_new.drop('overspend', axis=1)
+        y_new = df_new['overspend']
+
+        X_scaled_new = scaler.fit_transform(X_new)
+        model.fit(X_scaled_new, y_new)
+
+def predict():
+    try:
+        spend = float(entry_spend.get())
+        income = float(entry_income.get())
+        savings = float(entry_savings.get())
+        category = category_var.get()
+
+        food = 1 if category == "food" else 0
+        ent = 1 if category == "entertainment" else 0
+
+        spend_ratio = spend / income
+        savings_ratio = savings / income
+
+        user_df = pd.DataFrame([[spend, income, savings, food, ent, spend_ratio, savings_ratio]],
+                               columns=X.columns)
+
+        user_scaled = scaler.transform(user_df)
+
+        # Prediction
+        prob = model.predict_proba(user_scaled)[0][1]
+        prediction = 1 if prob > 0.5 else 0
+
+        # Anomaly detection
+        anomaly = anomaly_model.predict(user_scaled)
+
+        # Save data
+        user_data.append([spend, income, savings, food, ent, spend_ratio, savings_ratio, prediction])
+
+        # Retrain occasionally
+        retrain_model()
+
+        # Update history
+        history_box.insert("", "end", values=(spend, category))
+
+        # Result display
+        if anomaly == -1:
+            result_label.config(text="🚨 Unusual Spending Detected!", fg="red")
+        else:
+            if prob > 0.7:
+                result_label.config(text=f"⚠️ High Risk ({prob*100:.1f}%)", fg="red")
+            elif prob > 0.4:
+                result_label.config(text=f"⚠️ Moderate Risk ({prob*100:.1f}%)", fg="orange")
+            else:
+                result_label.config(text=f"✅ Safe ({prob*100:.1f}%)", fg="green")
+
+        # Advice
+        advice_label.config(text=get_advice(prob, category))
+
+    except:
+        result_label.config(text="❌ Invalid Input", fg="red")
+
+
+# ---------------- UI ---------------- #
+
+root = tk.Tk()
+root.title("AI Expense Manager")
+root.geometry("550x600")
+root.configure(bg="white")
+
+# Title
+title = tk.Label(root, text="💰 AI Expense Manager",
+                 font=("Arial", 16, "bold"), bg="white", fg="black")
+title.pack(pady=10)
+
+# Frame
+frame = tk.Frame(root, bg="white", padx=10, pady=10)
+frame.pack(pady=10)
+
+def styled_label(text):
+    return tk.Label(frame, text=text, bg="white", fg="black", font=("Arial", 10))
+
+# Inputs
+styled_label("Daily Spend").grid(row=0, column=0, sticky="w", pady=5)
+entry_spend = tk.Entry(frame, bd=1, relief="solid")
+entry_spend.grid(row=0, column=1, pady=5)
+
+styled_label("Monthly Income").grid(row=1, column=0, sticky="w", pady=5)
+entry_income = tk.Entry(frame, bd=1, relief="solid")
+entry_income.grid(row=1, column=1, pady=5)
+
+styled_label("Savings").grid(row=2, column=0, sticky="w", pady=5)
+entry_savings = tk.Entry(frame, bd=1, relief="solid")
+entry_savings.grid(row=2, column=1, pady=5)
+
+styled_label("Category").grid(row=3, column=0, sticky="w", pady=5)
+
+category_var = tk.StringVar(value="food")
+
+tk.Radiobutton(frame, text="Food", variable=category_var, value="food",
+               bg="white", fg="black").grid(row=3, column=1, sticky="w")
+
+tk.Radiobutton(frame, text="Entertainment", variable=category_var, value="entertainment",
+               bg="white", fg="black").grid(row=4, column=1, sticky="w")
+
+# Button
+btn = tk.Button(root, text="Analyze", command=predict,
+                bg="#4CAF50", fg="white", font=("Arial", 11, "bold"), padx=10)
+btn.pack(pady=10)
+
+# Result
+result_label = tk.Label(root, text="", font=("Arial", 12, "bold"),
+                        bg="white", fg="black")
+result_label.pack(pady=10)
+
+# Advice
+advice_label = tk.Label(root, text="", font=("Arial", 10),
+                        bg="white", fg="blue", wraplength=400)
+advice_label.pack(pady=5)
+
+# Table Style
+style = ttk.Style()
+style.configure("Treeview", background="white", foreground="black", rowheight=25)
+style.configure("Treeview.Heading", font=("Arial", 10, "bold"))
+
+# Table
+columns = ("Amount", "Category")
+history_box = ttk.Treeview(root, columns=columns, show="headings", height=8)
+
+history_box.heading("Amount", text="Amount")
+history_box.heading("Category", text="Category")
+
+history_box.pack(pady=10)
+
+# Run
+root.mainloop()
